@@ -49,3 +49,9 @@ targets/xxd/*.hex
 targets/xxd/*.out
 targets/xxd/*.txt
 targets/xxd/reimpl
+
+# Benchmark session artifacts (generated)
+bench/out/
+
+# Vendored upstream sources (only built .bin targets are committed)
+bench/targets/*-src

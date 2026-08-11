@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import {
 	Box,
 	type Component,
+	// biome-ignore lint/correctness/noUnusedImports: validated by test-suite (Pi TUI uses Container)
 	Container,
 	HStack,
 	Input,
@@ -36,10 +37,24 @@ import {
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { probeTools, RE_SYSTEM_PROMPT, RE_TOOLS, setGhidraTarget, validateToolParams } from "./index.js";
-import { type ChatMessage, callLLM, type LLMConfig, loadLLMConfig, type ToolCall, toolToFunction } from "./llm.js";
+import { type ChatMessage, callLLM, type LLMConfig, loadLLMConfig, toolToFunction } from "./llm.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VERSION = "0.89.22";
+
+// Read version from package.json at module load (same approach as mcp-server.ts).
+// In source mode (src/), package.json is at ../../package.json; in compiled
+// mode (dist/), it is at ../package.json. No more manual version drift.
+let VERSION = "0.0.0";
+for (const rel of ["../package.json", "../../package.json"]) {
+	try {
+		const pkgPath = join(__dirname, rel);
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
+		if (pkg.version) {
+			VERSION = pkg.version;
+			break;
+		}
+	} catch {}
+}
 
 // Use chalk for proper Pi-style colors
 import chalk from "chalk";
@@ -151,7 +166,7 @@ function trimContext(messages: ChatMessage[]): ChatMessage[] {
 		if (msg.role === "assistant" && typeof msg.content === "string" && msg.content.length > 200) {
 			const originalLen = msg.content.length;
 			const firstLine = msg.content.split("\n")[0]?.slice(0, 120) ?? "";
-			msg.content = firstLine + " [...]";
+			msg.content = `${firstLine} [...]`;
 			totalChars -= originalLen - msg.content.length;
 			// Drop old tool_calls from compressed assistant messages
 			if (msg.tool_calls) {
@@ -167,7 +182,7 @@ function trimContext(messages: ChatMessage[]): ChatMessage[] {
 		if (msg.role === "user" && typeof msg.content === "string" && msg.content.length > 200) {
 			const originalLen = msg.content.length;
 			const firstLine = msg.content.split("\n")[0]?.slice(0, 120) ?? "";
-			msg.content = firstLine + " [...]";
+			msg.content = `${firstLine} [...]`;
 			totalChars -= originalLen - msg.content.length;
 		}
 	}
@@ -234,7 +249,8 @@ class ToolSidebar implements Component {
 
 // ─── TranscriptView ────────────────────────────────────────────
 class TranscriptView implements Component {
-	private entries: { type: string; text: string; streaming?: boolean }[] = [];
+	// Public so the streaming callback in chat() can reach the live entry.
+	entries: { type: string; text: string; streaming?: boolean }[] = [];
 	private cached?: string[];
 	private cachedW = -1;
 
@@ -792,12 +808,12 @@ export class PirePiTUI {
 						signal: this.abortController?.signal,
 						onContent: (chunk: string) => {
 							assistantContent += chunk;
-							const last = this.transcript["entries"][this.transcript["entries"].length - 1];
+							const last = this.transcript.entries[this.transcript.entries.length - 1];
 							if (last && last.type === "assistant" && last.streaming) {
 								this.transcript.updateLast(assistantContent);
 							} else {
 								this.transcript.add("assistant", assistantContent);
-								this.transcript["entries"][this.transcript["entries"].length - 1].streaming = true;
+								this.transcript.entries[this.transcript.entries.length - 1].streaming = true;
 							}
 							// Throttled render — coalesces rapid chunks
 							this.requestRender();
@@ -891,7 +907,7 @@ export class PirePiTUI {
 						displayArgs = tc.function.arguments;
 					}
 					if (displayArgs.length > 120) {
-						displayArgs = displayArgs.slice(0, 117) + "...";
+						displayArgs = `${displayArgs.slice(0, 117)}...`;
 					}
 					this.transcript.add("tool_call", `${tc.function.name}(${displayArgs})`);
 					this.requestRender();
@@ -916,7 +932,7 @@ export class PirePiTUI {
 					}
 
 					if (resultText.length > MAX_OUTPUT) {
-						resultText = resultText.slice(0, MAX_OUTPUT) + "\n... (truncated)";
+						resultText = `${resultText.slice(0, MAX_OUTPUT)}\n... (truncated)`;
 					}
 
 					// Clean up result text for display

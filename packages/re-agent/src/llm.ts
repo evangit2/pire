@@ -81,8 +81,8 @@ export function loadLLMConfig(): LLMConfig | null {
 					baseUrl: parsed.base_url.replace(/\/$/, ""),
 					apiKey: parsed.api_key,
 					model: parsed.model && parsed.model !== "none" ? parsed.model : "",
-					contextLength: parsed.context_length ? parseInt(parsed.context_length) : undefined,
-					maxTokens: parsed.max_tokens ? parseInt(parsed.max_tokens) : undefined,
+					contextLength: parsed.context_length ? parseInt(parsed.context_length, 10) : undefined,
+					maxTokens: parsed.max_tokens ? parseInt(parsed.max_tokens, 10) : undefined,
 				};
 			}
 		} catch {}
@@ -91,7 +91,7 @@ export function loadLLMConfig(): LLMConfig | null {
 		return {
 			baseUrl: process.env.OPENAI_BASE_URL,
 			apiKey: process.env.OPENAI_API_KEY,
-			model: process.env.OPENAI_MODEL || process.env.PIRE_MODEL || "GLM-5.2",
+			model: process.env.OPENAI_MODEL || process.env.PIRE_MODEL || "GLM-5.2-max",
 		};
 	}
 	return null;
@@ -132,7 +132,7 @@ export async function callLLM(
 	tools?: object[],
 	options?: CallOptions,
 ): Promise<LLMResponse> {
-	const url = new URL(config.baseUrl.replace(/\/$/, "") + "/chat/completions");
+	const url = new URL(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`);
 	const body = JSON.stringify({
 		model: config.model,
 		messages,

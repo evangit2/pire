@@ -43,11 +43,9 @@ import {
 	validateToolParams,
 } from "./index.js";
 import { type ChatMessage, callLLM, type LLMConfig, loadLLMConfig, toolToFunction } from "./llm.js";
+import { MAX_TOOL_OUTPUT, trimContextMessages } from "./trim-context.js";
 
-// Context window management — percentage-based, works with any model/context size
-// Per-tool-output cap: keep it small — 5% of context budget, min 2000, max 20000 chars.
-// Large outputs (objdump -d, readelf -a) should be truncated early, not fill the context.
-const MAX_TOOL_OUTPUT = Math.min(20000, Math.max(2000, Math.floor(getContextCharLimit() * 0.05)));
+// Context window management lives in ./trim-context.ts (shared with pire-reimpl).
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname_mcp = dirname(__filename);
@@ -65,103 +63,6 @@ for (const rel of ["../package.json", "../../package.json"]) {
 			break;
 		}
 	} catch {}
-}
-
-// ─── Context Window Management (shared) ────────────────────────
-
-/**
- * Context budget based on the configured model's context length.
- * Uses percentages so it works with any model — 2k or 2M context.
- * - 75% of context window is the char budget (leaves room for new generation)
- * - Tool result compression: keep first/last 5% of budget each
- * - Always preserve the most recent 8 messages
- */
-function getContextCharLimit(): number {
-	const llm = loadLLMConfig();
-	const ctxLen = llm?.contextLength && llm.contextLength > 0 ? llm.contextLength : 32000;
-	return Math.floor(ctxLen * 4 * 0.75); // tokens → chars, use 75% of window
-}
-
-const CONTEXT_CHAR_LIMIT = parseInt(process.env.PIRE_CONTEXT_LIMIT || "0", 10) || getContextCharLimit();
-const PRESERVE_RECENT = 8;
-
-function getToolResultHeadTail(): { head: number; tail: number } {
-	// 5% of context budget each (head + tail = 10% total per tool result)
-	const slice = Math.max(200, Math.floor(CONTEXT_CHAR_LIMIT * 0.05));
-	return { head: slice, tail: slice };
-}
-
-function estimateMessageChars(messages: ChatMessage[]): number {
-	let total = 0;
-	for (const msg of messages) {
-		if (typeof msg.content === "string") total += msg.content.length;
-		if (msg.tool_calls) {
-			for (const tc of msg.tool_calls) total += (tc.function?.arguments?.length ?? 0) + 100;
-		}
-	}
-	return total;
-}
-
-/** Multi-stage context compression: truncate → stub → drop old messages.
- *  Triggers at 60% of context budget to stay ahead of growth. */
-function trimContextMessages(messages: ChatMessage[]): ChatMessage[] {
-	if (messages.length <= PRESERVE_RECENT) return messages;
-	let totalChars = estimateMessageChars(messages);
-	const triggerLimit = Math.floor(CONTEXT_CHAR_LIMIT * 0.6);
-	if (totalChars <= triggerLimit) return messages;
-	const result = messages.map((m) => ({ ...m }));
-	const cutoff = result.length - PRESERVE_RECENT;
-	const { head: toolHead, tail: toolTail } = getToolResultHeadTail();
-
-	// Stage 1: Truncate old tool results to head+tail
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > toolHead + toolTail) {
-			const originalLen = msg.content.length;
-			msg.content =
-				msg.content.slice(0, toolHead) +
-				`\n... (truncated ${originalLen - toolHead - toolTail} chars) ...\n` +
-				msg.content.slice(-toolTail);
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	// Stage 2: Replace old tool results with 1-line stubs
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 100) {
-			const originalLen = msg.content.length;
-			const firstLine = msg.content.split("\n")[0]?.slice(0, 80) ?? "";
-			msg.content = `[compressed: ${firstLine}...]`;
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	// Stage 3: Compress old assistant messages
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "assistant" && typeof msg.content === "string" && msg.content.length > 200) {
-			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
-			totalChars -= originalLen - msg.content.length;
-			if (msg.tool_calls) {
-				totalChars -= msg.tool_calls.reduce((sum, tc) => sum + (tc.function?.arguments?.length ?? 0) + 100, 0);
-				delete msg.tool_calls;
-			}
-		}
-	}
-
-	// Stage 4: Compress old user messages
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "user" && typeof msg.content === "string" && msg.content.length > 200) {
-			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	return result;
 }
 
 // ─── Session ───────────────────────────────────────────────────
@@ -215,6 +116,7 @@ interface AgentLoopOptions {
 	onToolCall?: (toolName: string, args: Record<string, unknown>) => void;
 	onToolResult?: (toolName: string, result: string) => void;
 	onTurn?: (turn: number, maxTurns: number) => void;
+	onUsage?: (usage: { prompt_tokens: number; completion_tokens: number }) => void;
 	maxTurns?: number;
 }
 
@@ -222,6 +124,7 @@ interface AgentLoopResult {
 	content: string;
 	toolCalls: { name: string; args: Record<string, unknown>; result: string }[];
 	turns: number;
+	usage: { prompt_tokens: number; completion_tokens: number };
 }
 
 export async function runAgentLoop(
@@ -255,6 +158,7 @@ IMPORTANT: When you need to write a file, use the write_file tool with path and 
 
 	let finalContent = "";
 	let turnCount = 0;
+	const totalUsage = { prompt_tokens: 0, completion_tokens: 0 };
 
 	// Add user message to session history once
 	session.messages.push({ role: "user", content: userMessage });
@@ -282,6 +186,13 @@ IMPORTANT: When you need to write a file, use the write_file tool with path and 
 				options.onContent?.(chunk);
 			},
 		});
+
+		// Surface token usage (callLLM computes it; the loop used to drop it)
+		if (resp.usage) {
+			totalUsage.prompt_tokens += resp.usage.prompt_tokens ?? 0;
+			totalUsage.completion_tokens += resp.usage.completion_tokens ?? 0;
+		}
+		options.onUsage?.(totalUsage);
 
 		if (resp.tool_calls && resp.tool_calls.length > 0) {
 			// Save assistant message with tool calls to session history
@@ -355,7 +266,7 @@ IMPORTANT: When you need to write a file, use the write_file tool with path and 
 					]);
 					const text = result.content.map((c: { text: string }) => c.text).join("\n");
 					const truncated =
-						text.length > MAX_TOOL_OUTPUT ? text.slice(0, MAX_TOOL_OUTPUT) + "\n... (truncated)" : text;
+						text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n... (truncated)` : text;
 					messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 					session.messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 					options.onToolResult?.(tc.function.name, text);
@@ -383,7 +294,7 @@ IMPORTANT: When you need to write a file, use the write_file tool with path and 
 		break;
 	}
 
-	return { content: finalContent, toolCalls: toolCallLog, turns: turnCount };
+	return { content: finalContent, toolCalls: toolCallLog, turns: turnCount, usage: totalUsage };
 }
 
 // ─── JSON-RPC ──────────────────────────────────────────────────
@@ -537,6 +448,7 @@ async function handleRequest(req: RPCRequest): Promise<RPCResponse> {
 					content: result.content,
 					toolCalls: result.toolCalls,
 					turns: result.turns,
+					usage: result.usage,
 					events,
 				});
 			}
@@ -594,12 +506,12 @@ async function runStdioServer() {
 			req = JSON.parse(trimmed);
 		} catch {
 			const response = err(0, -32700, "Parse error");
-			process.stdout.write(JSON.stringify(response) + "\n");
+			process.stdout.write(`${JSON.stringify(response)}\n`);
 			continue;
 		}
 
 		const response = await handleRequest(req);
-		process.stdout.write(JSON.stringify(response) + "\n");
+		process.stdout.write(`${JSON.stringify(response)}\n`);
 	}
 }
 
@@ -623,12 +535,12 @@ async function runTcpServer(port: number, host: string) {
 				try {
 					req = JSON.parse(trimmed);
 				} catch {
-					socket.write(JSON.stringify(err(0, -32700, "Parse error")) + "\n");
+					socket.write(`${JSON.stringify(err(0, -32700, "Parse error"))}\n`);
 					continue;
 				}
 
 				const response = await handleRequest(req);
-				socket.write(JSON.stringify(response) + "\n");
+				socket.write(`${JSON.stringify(response)}\n`);
 			}
 		});
 
@@ -712,11 +624,11 @@ export async function startMCPServer(args: string[]) {
 
 	for (let i = 0; i < args.length; i++) {
 		if (args[i] === "--port" && args[i + 1]) {
-			port = parseInt(args[i + 1]);
+			port = parseInt(args[i + 1], 10);
 			transport = "tcp";
 			i++;
 		} else if (args[i] === "--http" && args[i + 1]) {
-			port = parseInt(args[i + 1]);
+			port = parseInt(args[i + 1], 10);
 			transport = "http";
 			i++;
 		} else if (args[i] === "--host" && args[i + 1]) {

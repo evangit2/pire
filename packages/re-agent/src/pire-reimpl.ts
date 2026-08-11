@@ -18,95 +18,7 @@ import { dirname, join } from "node:path";
 import { Type } from "typebox";
 import { type AgentTool, probeTools, RE_SYSTEM_PROMPT, RE_TOOLS } from "./index.js";
 import { type ChatMessage, callLLM, loadLLMConfig, toolToFunction } from "./llm.js";
-
-function getContextCharLimit(): number {
-	const llm = loadLLMConfig();
-	const ctxLen = llm?.contextLength && llm.contextLength > 0 ? llm.contextLength : 32000;
-	return Math.floor(ctxLen * 4 * 0.75);
-}
-
-// Tool output truncation: 5% of context budget, min 2000, max 20000
-const MAX_TOOL_OUTPUT = Math.min(20000, Math.max(2000, Math.floor(getContextCharLimit() * 0.05)));
-const CONTEXT_CHAR_LIMIT = parseInt(process.env.PIRE_CONTEXT_LIMIT || "0", 10) || getContextCharLimit();
-const TOOL_RESULT_HEAD = 600;
-const TOOL_RESULT_TAIL = 600;
-const PRESERVE_RECENT = 8;
-
-// ─── Context trimming (prevents context overflow on long pipelines) ───
-
-function estimateMessageChars(messages: ChatMessage[]): number {
-	let total = 0;
-	for (const msg of messages) {
-		if (typeof msg.content === "string") total += msg.content.length;
-		if (msg.tool_calls) {
-			for (const tc of msg.tool_calls) total += (tc.function?.arguments?.length ?? 0) + 100;
-		}
-	}
-	return total;
-}
-
-function trimContext(messages: ChatMessage[]): ChatMessage[] {
-	if (messages.length <= PRESERVE_RECENT) return messages;
-	let totalChars = estimateMessageChars(messages);
-	const triggerLimit = Math.floor(CONTEXT_CHAR_LIMIT * 0.6);
-	if (totalChars <= triggerLimit) return messages;
-	const result = messages.map((m) => ({ ...m }));
-	const cutoff = result.length - PRESERVE_RECENT;
-
-	// Stage 1: Truncate old tool results to head+tail
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (
-			msg.role === "tool" &&
-			typeof msg.content === "string" &&
-			msg.content.length > TOOL_RESULT_HEAD + TOOL_RESULT_TAIL
-		) {
-			const originalLen = msg.content.length;
-			msg.content =
-				msg.content.slice(0, TOOL_RESULT_HEAD) +
-				`\n... (truncated ${originalLen - TOOL_RESULT_HEAD - TOOL_RESULT_TAIL} chars) ...\n` +
-				msg.content.slice(-TOOL_RESULT_TAIL);
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	// Stage 2: Replace old tool results with 1-line stubs
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > 100) {
-			const originalLen = msg.content.length;
-			const firstLine = msg.content.split("\n")[0]?.slice(0, 80) ?? "";
-			msg.content = `[compressed: ${firstLine}...]`;
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	// Stage 3: Compress old assistant messages
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "assistant" && typeof msg.content === "string" && msg.content.length > 200) {
-			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
-			totalChars -= originalLen - msg.content.length;
-			if (msg.tool_calls) {
-				totalChars -= msg.tool_calls.reduce((sum, tc) => sum + (tc.function?.arguments?.length ?? 0) + 100, 0);
-				delete msg.tool_calls;
-			}
-		}
-	}
-
-	// Stage 4: Compress old user messages
-	for (let i = 0; i < cutoff && totalChars > triggerLimit; i++) {
-		const msg = result[i];
-		if (msg.role === "user" && typeof msg.content === "string" && msg.content.length > 200) {
-			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
-			totalChars -= originalLen - msg.content.length;
-		}
-	}
-
-	return result;
-}
+import { MAX_TOOL_OUTPUT, trimContextMessages } from "./trim-context.js";
 
 // ─── Write file tool (lets agent save files) ──────────────────
 
@@ -323,7 +235,7 @@ ${systemTemplate
 		console.log(`\n--- Turn ${turn + 1}/${maxTurns} ---`);
 
 		// Trim context to prevent overflow on long pipelines
-		const trimmedMessages = trimContext(messages);
+		const trimmedMessages = trimContextMessages(messages);
 
 		let resp;
 		try {
@@ -444,7 +356,7 @@ ${systemTemplate
 						]);
 						const text = result.content.map((c: { text: string }) => c.text).join("\n");
 						const truncated =
-							text.length > MAX_TOOL_OUTPUT ? text.slice(0, MAX_TOOL_OUTPUT) + "\n... (truncated)" : text;
+							text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n... (truncated)` : text;
 						messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 						const preview = text.slice(0, 200).replace(/\n/g, "\n  ");
 						console.log(`  → ${preview}${text.length > 200 ? "..." : ""}`);
@@ -489,7 +401,7 @@ ${systemTemplate
 					]);
 					const text = result.content.map((c: { text: string }) => c.text).join("\n");
 					const truncated =
-						text.length > MAX_TOOL_OUTPUT ? text.slice(0, MAX_TOOL_OUTPUT) + "\n... (truncated)" : text;
+						text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n... (truncated)` : text;
 					messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 					const preview = text.slice(0, 200).replace(/\n/g, "\n  ");
 					console.log(`  → ${preview}${text.length > 200 ? "..." : ""}`);
@@ -514,8 +426,8 @@ ${systemTemplate
 	if (customSystem) {
 		console.log(`Task completed (${maxTurns} turn budget).`);
 	} else {
-		console.log(`Analysis: ${existsSync(analysisPath) ? "✓ " + analysisPath : "✗ not written"}`);
-		console.log(`Reimplementation: ${existsSync(reimplPath) ? "✓ " + reimplPath : "✗ not written"}`);
+		console.log(`Analysis: ${existsSync(analysisPath) ? `✓ ${analysisPath}` : "✗ not written"}`);
+		console.log(`Reimplementation: ${existsSync(reimplPath) ? `✓ ${reimplPath}` : "✗ not written"}`);
 
 		if (existsSync(reimplPath)) {
 			console.log(`\nReimpl size: ${readFileSync(reimplPath, "utf-8").length} bytes`);

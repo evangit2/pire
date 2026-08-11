@@ -1,0 +1,52 @@
+{
+  "task_template": "Reverse engineer the file loaded in this session: {binary}.\n\nDo the following, working efficiently within your turn budget:\n1. Identify what program this is and describe its purpose.\n2. Enumerate the main functions and their addresses.\n3. Decompile the single most important function and explain its logic in detail (algorithm, constants, data tables).\n4. (MANDATORY) Before giving your final message you MUST call write_file to save your complete findings to {outdir}/analysis.md. Do not finish until analysis.md exists.\n\nBe concrete: cite function addresses, key strings, and constants you actually found with the tools.",
+  "max_turns": 28,
+  "targets": [
+    {
+      "name": "xxd",
+      "binary": "/home/evan/pire/bench/targets/xxd.bin",
+      "ground_truth_funcs": [
+        "main"
+      ],
+      "ground_truth_count": 4,
+      "key_strings": [
+        "print this summary",
+        "%08lx:",
+        "Usage:",
+        "0x%02x",
+        "revert with"
+      ],
+      "expected_decompiles": 1,
+      "identify": "xxd: a hex dump utility that prints a file as hexadecimal bytes plus an ASCII column, with options for reverse (-r), C include output (-i), binary (-b), little-endian (-e), and column/offset controls.",
+      "primary_func": "main (the hex-dump driver: parses options, reads input, prints offset + hex + ascii per row)",
+      "primary_source_note": "main(): parses argv options (-c cols, -s seek, -l len, -r reverse, -p/-i/-b/-e etc.), opens files, then loops reading bytes and printing lines of '<offset>: <hex bytes>  <ascii>' until EOF. Default 16 octets per line, offset printed as %08lx:%"
+    },
+    {
+      "name": "aes",
+      "binary": "/home/evan/pire/bench/targets/aes.bin",
+      "ground_truth_funcs": [
+        "main",
+        "AES_ECB_encrypt",
+        "AES_ECB_decrypt",
+        "AES_CBC_encrypt_buffer",
+        "AES_CBC_decrypt_buffer",
+        "AES_CTR_xcrypt_buffer",
+        "AES_init_ctx",
+        "AES_init_ctx_iv",
+        "AES_ctx_set_iv"
+      ],
+      "ground_truth_count": 9,
+      "key_strings": [
+        "Testing AES",
+        "SUCCESS",
+        "6bc1bee22e409f96",
+        "2b7e151628aed2a6",
+        "3ad77bb40d7a3660"
+      ],
+      "expected_decompiles": 2,
+      "identify": "tiny-AES-c test program: exercises AES-128/192/256 in ECB, CBC, and CTR modes against known test vectors, printing SUCCESS/FAILURE per mode, plus a verbose ECB vector dump (plaintext, key, ciphertext).",
+      "primary_func": "AES_ECB_encrypt (full AES-128 round function: AddRoundKey, SubBytes via S-box, ShiftRows, MixColumns, final round without MixColumns)",
+      "primary_source_note": "AES_ECB_encrypt(): standard AES encryption: for each round: AddRoundKey(state, key+4*round) -> SubBytes(state) -> ShiftRows(state) -> MixColumns(state); final round omits MixColumns; then AddRoundKey. Uses a 256-byte S-box table (sbox[16][16]) and key schedule baked into the KeyExpansion. Tiny-AES supports 128/192/256 via AES_KEYLEN."
+    }
+  ]
+}

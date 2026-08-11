@@ -114,7 +114,7 @@ Example using environment variables:
 ```bash
 export OPENAI_API_KEY="your-key-here"
 export OPENAI_BASE_URL="https://api.openai.com/v1"
-export OPENAI_MODEL="GLM-5.2"
+export OPENAI_MODEL="GLM-5.2-max"
 ```
 
 Alternatively, create `~/.pire/config.yaml`:
@@ -122,7 +122,7 @@ Alternatively, create `~/.pire/config.yaml`:
 ```yaml
 base_url: https://api.openai.com/v1
 api_key: your-key-here
-model: GLM-5.2
+model: GLM-5.2-max
 ```
 
 Set `PIRE_MODEL` to override the model at runtime:
@@ -140,7 +140,7 @@ export PIRE_MODEL="your-preferred-model"
 | `PIRE_MODEL` | Override model name | From config |
 | `OPENAI_API_KEY` | LLM API key | — |
 | `OPENAI_BASE_URL` | LLM API base URL | — |
-| `OPENAI_MODEL` | Model name | `GLM-5.2` |
+| `OPENAI_MODEL` | Model name | `GLM-5.2-max` |
 
 ## Usage
 

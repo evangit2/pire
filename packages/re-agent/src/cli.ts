@@ -26,7 +26,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { probeTools, RE_SYSTEM_PROMPT, RE_TOOLS, setSandboxEnabled } from "./index.js";
+import { probeTools, RE_TOOLS, setSandboxEnabled } from "./index.js";
 import { loadSettings } from "./pire-config.js";
 import { PirePiTUI } from "./pire-pi-tui.js";
 import { PireCLI, PireTUI } from "./tui.js";
@@ -138,7 +138,7 @@ async function showDiagnose() {
 
 	// Python modules
 	console.log("\n═══════════════════════════════════════════════════");
-	console.log("Python Modules (checking with " + resolvedPython + ")");
+	console.log(`Python Modules (checking with ${resolvedPython})`);
 	console.log("═══════════════════════════════════════════════════");
 	const pyMods = ["yara", "frida", "capstone", "lief", "angr", "keystone", "unicorn", "volatility3"];
 	for (const mod of pyMods) {
@@ -160,7 +160,11 @@ async function showDiagnose() {
 	const cliTools: [string, string[], string][] = [
 		["radare2", ["r2", "radare2"], "sudo apt install radare2"],
 		["objdump", ["objdump"], "sudo apt install binutils"],
-		["readelf", isMac ? ["readelf", "greadelf"] : ["readelf"], isMac ? "brew install binutils" : "sudo apt install binutils"],
+		[
+			"readelf",
+			isMac ? ["readelf", "greadelf"] : ["readelf"],
+			isMac ? "brew install binutils" : "sudo apt install binutils",
+		],
 		["nm", ["nm"], "sudo apt install binutils"],
 		["size", ["size"], "sudo apt install binutils"],
 		["strings", ["strings"], "sudo apt install binutils"],

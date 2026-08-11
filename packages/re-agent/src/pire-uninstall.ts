@@ -98,7 +98,7 @@ interface PkgEntry {
 	label: string;
 }
 
-function corePackages(os: string, pkgmgr: string): PkgEntry[] {
+function corePackages(os: string, _pkgmgr: string): PkgEntry[] {
 	switch (os) {
 		case "macos":
 			return [

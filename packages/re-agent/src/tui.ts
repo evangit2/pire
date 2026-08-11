@@ -44,7 +44,21 @@ import {
 import { type ChatMessage, callLLM, loadLLMConfig, toolToFunction } from "./llm.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VERSION = "0.89.22";
+
+// Read version from package.json at module load (kept in sync automatically).
+let VERSION = "0.0.0";
+for (const rel of ["../package.json", "../../package.json"]) {
+	try {
+		const pkgPath = join(__dirname, rel);
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
+		if (pkg.version) {
+			VERSION = pkg.version;
+			break;
+		}
+	} catch {
+		/* keep fallback */
+	}
+}
 
 // ─── Context Window Management ─────────────────────────────────
 // Aggressive multi-stage compression: truncate → stub → drop.
@@ -117,7 +131,7 @@ function trimContext(messages: ChatMessage[]): ChatMessage[] {
 		const msg = result[i];
 		if (msg.role === "assistant" && typeof msg.content === "string" && msg.content.length > 200) {
 			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
+			msg.content = `${msg.content.split("\n")[0]?.slice(0, 120) ?? ""} [...]`;
 			totalChars -= originalLen - msg.content.length;
 			if (msg.tool_calls) {
 				totalChars -= msg.tool_calls.reduce((sum, tc) => sum + (tc.function?.arguments?.length ?? 0) + 100, 0);
@@ -131,7 +145,7 @@ function trimContext(messages: ChatMessage[]): ChatMessage[] {
 		const msg = result[i];
 		if (msg.role === "user" && typeof msg.content === "string" && msg.content.length > 200) {
 			const originalLen = msg.content.length;
-			msg.content = (msg.content.split("\n")[0]?.slice(0, 120) ?? "") + " [...]";
+			msg.content = `${msg.content.split("\n")[0]?.slice(0, 120) ?? ""} [...]`;
 			totalChars -= originalLen - msg.content.length;
 		}
 	}
@@ -300,7 +314,7 @@ export class PireTUI {
 			() => {
 				this.isActive = false;
 				this.rl.close();
-				process.stdout.write(C.showCursor + C.reset + "\n");
+				process.stdout.write(`${C.showCursor + C.reset}\n`);
 			},
 			() => {
 				this.push("info", `${C.yellow}${C.bold}Press Ctrl+C again to quit.${C.reset}`);
@@ -450,11 +464,11 @@ Run tools on paths/URLs yourself. Use fetch for URLs. Use write_file for files.`
 						]);
 						const text = result.content.map((c: { text: string }) => c.text).join("\n");
 						const truncated =
-							text.length > MAX_TOOL_OUTPUT ? text.slice(0, MAX_TOOL_OUTPUT) + "\n... (truncated)" : text;
+							text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n... (truncated)` : text;
 						messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 						// Show tool output (truncated for display)
 						const displayText =
-							text.length > 2000 ? text.slice(0, 2000) + "\n... (truncated, full output sent to LLM)" : text;
+							text.length > 2000 ? `${text.slice(0, 2000)}\n... (truncated, full output sent to LLM)` : text;
 						this.push("out", displayText);
 					} catch (e) {
 						messages.push({
@@ -654,7 +668,7 @@ Run tools on paths/URLs yourself. Use fetch for URLs. Use write_file for files.`
 		}
 
 		// ─── Output area (right column) ───
-		const outputLines: string[] = [];
+		const _outputLines: string[] = [];
 		const bodyHeight = h - 3; // header + input + border
 		const leftWidth = 20;
 
@@ -764,7 +778,7 @@ export class PireCLI {
 		console.log(" ,---. '--',--.--. ,---.  ");
 		console.log("| .-. |,--.|  .--'| .-. : ");
 		console.log("| '-' '|  ||  |   \\   --. ");
-		console.log("|  |-' '--'--'    '----'  v" + VERSION);
+		console.log(`|  |-' '--'--'    '----'  v${VERSION}`);
 		console.log("'--'                      ");
 		console.log("");
 		console.log("Tell me what you need. I'll run the tools myself.");
@@ -970,11 +984,11 @@ Run tools on paths/URLs yourself. Use fetch for URLs. Use write_file for files.`
 						]);
 						const text = result.content.map((c: { text: string }) => c.text).join("\n");
 						const truncated =
-							text.length > MAX_TOOL_OUTPUT ? text.slice(0, MAX_TOOL_OUTPUT) + "\n... (truncated)" : text;
+							text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n... (truncated)` : text;
 						messages.push({ role: "tool", tool_call_id: tc.id, content: truncated });
 						// Show tool result summary
 						const displayText =
-							text.length > 500 ? text.slice(0, 500) + `\n... (${text.length} bytes total)` : text;
+							text.length > 500 ? `${text.slice(0, 500)}\n... (${text.length} bytes total)` : text;
 						console.log(`  ${C.dim}${displayText}${C.reset}`);
 					} catch (e) {
 						messages.push({

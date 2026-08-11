@@ -112,8 +112,8 @@ function loadConfig(): PireConfig | null {
 				base_url: result.base_url,
 				api_key: result.api_key,
 				model: result.model && result.model !== "none" ? result.model : "",
-				context_length: result.context_length ? parseInt(result.context_length) : undefined,
-				max_tokens: result.max_tokens ? parseInt(result.max_tokens) : undefined,
+				context_length: result.context_length ? parseInt(result.context_length, 10) : undefined,
+				max_tokens: result.max_tokens ? parseInt(result.max_tokens, 10) : undefined,
 			};
 		}
 	} catch {}
@@ -134,7 +134,7 @@ function saveConfig(config: PireConfig): void {
 	];
 	if (config.context_length) lines.push(`context_length: ${config.context_length}`);
 	if (config.max_tokens) lines.push(`max_tokens: ${config.max_tokens}`);
-	writeFileSync(CONFIG_FILE, lines.join("\n") + "\n");
+	writeFileSync(CONFIG_FILE, `${lines.join("\n")}\n`);
 }
 
 // ─── Fetch models from provider ────────────────────────────────
@@ -144,7 +144,7 @@ function fetchModels(baseUrl: string, apiKey: string): Promise<string[]> {
 		// Normalize: strip trailing /, ensure /v1 prefix, append /models
 		let base = baseUrl.replace(/\/$/, "");
 		if (!base.endsWith("/v1") && !base.endsWith("/v1beta")) base += "/v1";
-		const url = new URL(base + "/models");
+		const url = new URL(`${base}/models`);
 		const client = url.protocol === "https:" ? https : http;
 		const req = client.request(
 			url,
@@ -203,8 +203,8 @@ async function selectFromList(
 	console.log();
 
 	const answer = await prompt(rl, chalk.bold("Choice> "));
-	const num = parseInt(answer);
-	if (num === 0 || isNaN(num)) return null;
+	const num = parseInt(answer, 10);
+	if (num === 0 || Number.isNaN(num)) return null;
 	if (num >= 1 && num <= items.length) return items[num - 1];
 	if (allowCustom && num === items.length + 1) {
 		const custom = await prompt(rl, "Enter value: ");
@@ -302,8 +302,8 @@ async function main(): Promise<void> {
 		const choice = await prompt(rlInst, chalk.bold("Choice> "));
 
 		// Numeric choice = activate that provider
-		const num = parseInt(choice);
-		if (!isNaN(num) && num >= 1 && num <= db.providers.length) {
+		const num = parseInt(choice, 10);
+		if (!Number.isNaN(num) && num >= 1 && num <= db.providers.length) {
 			const p = db.providers[num - 1];
 			db.active = p.name;
 			saveProviders(db);
@@ -359,7 +359,7 @@ async function main(): Promise<void> {
 			}
 			case "e": {
 				const idxStr = await prompt(rlInst, "Provider number> ");
-				const idx = parseInt(idxStr) - 1;
+				const idx = parseInt(idxStr, 10) - 1;
 				if (idx >= 0 && idx < db.providers.length) {
 					db.providers[idx] = await editProvider(rlInst, db.providers[idx]);
 					saveProviders(db);
@@ -371,7 +371,7 @@ async function main(): Promise<void> {
 			}
 			case "r": {
 				const idxStr = await prompt(rlInst, "Provider number to remove> ");
-				const idx = parseInt(idxStr) - 1;
+				const idx = parseInt(idxStr, 10) - 1;
 				if (idx >= 0 && idx < db.providers.length) {
 					const removed = db.providers.splice(idx, 1)[0];
 					if (db.active === removed.name) db.active = db.providers[0]?.name ?? null;
@@ -384,7 +384,7 @@ async function main(): Promise<void> {
 			}
 			case "s": {
 				const idxStr = await prompt(rlInst, "Provider number> ");
-				const idx = parseInt(idxStr) - 1;
+				const idx = parseInt(idxStr, 10) - 1;
 				if (idx < 0 || idx >= db.providers.length) {
 					console.log(chalk.red("Invalid."));
 					break;
@@ -422,7 +422,7 @@ async function main(): Promise<void> {
 			}
 			case "m": {
 				const idxStr = await prompt(rlInst, "Provider number> ");
-				const idx = parseInt(idxStr) - 1;
+				const idx = parseInt(idxStr, 10) - 1;
 				if (idx < 0 || idx >= db.providers.length) {
 					console.log(chalk.red("Invalid."));
 					break;
@@ -452,8 +452,8 @@ async function main(): Promise<void> {
 				}
 				const ctxStr = await prompt(rlInst, `Context length [${currentConfig.context_length ?? "default"}]> `);
 				const maxStr = await prompt(rlInst, `Max tokens [${currentConfig.max_tokens ?? "default"}]> `);
-				if (ctxStr) currentConfig.context_length = parseInt(ctxStr);
-				if (maxStr) currentConfig.max_tokens = parseInt(maxStr);
+				if (ctxStr) currentConfig.context_length = parseInt(ctxStr, 10);
+				if (maxStr) currentConfig.max_tokens = parseInt(maxStr, 10);
 				saveConfig(currentConfig);
 				console.log(chalk.green("✓ Token settings saved."));
 				if (!currentConfig.model) {

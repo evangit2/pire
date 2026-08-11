@@ -52,7 +52,7 @@ export function loadSettings(): PireSettings {
 
 export function saveSettings(settings: PireSettings): void {
 	if (!existsSync(PIRE_DIR)) mkdirSync(PIRE_DIR, { recursive: true });
-	writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + "\n");
+	writeFileSync(SETTINGS_FILE, `${JSON.stringify(settings, null, 2)}\n`);
 }
 
 // ─── CLI: pire config show ─────────────────────────────────────
@@ -101,20 +101,20 @@ async function interactiveConfig(): Promise<void> {
 	rl.close();
 
 	const settings: PireSettings = {
-		max_turns: isNaN(maxTurns) ? current.max_turns : maxTurns,
+		max_turns: Number.isNaN(maxTurns) ? current.max_turns : maxTurns,
 		sandbox,
-		max_output: isNaN(maxOutput) ? current.max_output : maxOutput,
+		max_output: Number.isNaN(maxOutput) ? current.max_output : maxOutput,
 	};
 
 	saveSettings(settings);
 
 	console.log(chalk.green("\n✓ Settings saved"));
 	console.log(chalk.dim(`  ${SETTINGS_FILE}\n`));
-	console.log("  " + chalk.dim("max_turns:") + `  ${settings.max_turns}`);
+	console.log(`  ${chalk.dim("max_turns:")}  ${settings.max_turns}`);
 	console.log(
-		"  " + chalk.dim("sandbox:") + `    ${settings.sandbox ? chalk.green("on") : chalk.yellow("off (loose mode)")}`,
+		`  ${chalk.dim("sandbox:")}    ${settings.sandbox ? chalk.green("on") : chalk.yellow("off (loose mode)")}`,
 	);
-	console.log("  " + chalk.dim("max_output:") + ` ${settings.max_output}`);
+	console.log(`  ${chalk.dim("max_output:")} ${settings.max_output}`);
 	console.log("");
 }
 

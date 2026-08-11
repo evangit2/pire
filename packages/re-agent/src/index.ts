@@ -49,7 +49,7 @@ function findPython(): string {
 	return "python3";
 }
 const PYTHON = findPython();
-const NULL_DEVICE = IS_WIN ? "NUL" : "/dev/null";
+const _NULL_DEVICE = IS_WIN ? "NUL" : "/dev/null";
 
 // ─── Types ─────────────────────────────────────────────────────
 
@@ -316,8 +316,8 @@ class GhidraBridge {
 		} catch {}
 
 		// Clean up stale lock files
-		const lockPath = projectPath + ".lock";
-		const lockTildePath = projectPath + ".lock~";
+		const lockPath = `${projectPath}.lock`;
+		const lockTildePath = `${projectPath}.lock~`;
 		try {
 			if (existsSync(lockPath)) unlinkSync(lockPath);
 			if (existsSync(lockTildePath)) unlinkSync(lockTildePath);
@@ -325,8 +325,8 @@ class GhidraBridge {
 
 		// Phase 1: Import + analyze binary into Ghidra project using analyzeHeadless
 		// Re-import if project doesn't exist OR .rep directory is missing
-		const gprPath = projectPath + ".gpr";
-		const repPath = projectPath + ".rep";
+		const gprPath = `${projectPath}.gpr`;
+		const repPath = `${projectPath}.rep`;
 		const projectExists = existsSync(gprPath) && existsSync(repPath);
 		if (!projectExists) {
 			// Delete any partial/corrupt project files
@@ -377,7 +377,7 @@ class GhidraBridge {
 			`    com.xebyte.headless.GhidraMCPHeadlessServer \\`,
 			`    --port 8089 --bind 127.0.0.1 \\`,
 			`    --project ${shellEscape(gprPath)} \\`,
-			`    --program ${shellEscape("/" + programName)} \\`,
+			`    --program ${shellEscape(`/${programName}`)} \\`,
 			`    > ${logFile} 2>&1`,
 			"",
 		].join("\n");
@@ -431,8 +431,21 @@ class GhidraBridge {
 		// Case 1: Server alive AND program loaded (or no target needed) → all good
 		if (this.isAlive() && (!this.currentTarget || this.isProgramLoaded())) return true;
 
-		// Case 2: Server alive but program NOT loaded → kill it so we can restart clean
+		// Case 2: Server alive but program NOT loaded — this is almost always an
+		// in-flight startup (Ghidra JVM booting / loading the program). Wait a
+		// bounded window for program_loaded instead of kill-looping, which used to
+		// churn the server and burn agent turns on "Ghidra server not reachable".
 		if (this.isAlive() && this.currentTarget && !this.isProgramLoaded()) {
+			for (let i = 0; i < 30; i++) {
+				try {
+					run("sleep 1", { timeout: 5000 });
+				} catch {}
+				if (this.isProgramLoaded()) {
+					this.restartCount = 0;
+					return true;
+				}
+			}
+			// Still not loaded after the grace window → kill and restart clean
 			try {
 				run("fuser -k 8089/tcp 2>/dev/null; sleep 2", { timeout: 15000 });
 			} catch {}
@@ -451,7 +464,7 @@ class GhidraBridge {
 		if (this.currentTarget) {
 			try {
 				if (this.startHeadless(this.currentTarget)) return true;
-			} catch (e) {
+			} catch (_e) {
 				// If startHeadless threw (e.g. analyzeHeadless failed), log it
 				// but don't crash the agent — Ghidra tools will report the error
 			}
@@ -851,7 +864,7 @@ const decompileTool: AgentTool<{ path: string; address: string; format?: string 
 				const objdumpPath = which("objdump");
 				if (objdumpPath) {
 					const addrNum = parseInt(seekTarget.replace(/^0x/, ""), 16);
-					if (!isNaN(addrNum)) {
+					if (!Number.isNaN(addrNum)) {
 						const stopAddr = addrNum + 8192;
 						const raw = run(
 							`${objdumpPath} -d --start-address=0x${addrNum.toString(16)} --stop-address=0x${stopAddr.toString(16)} ${shellEscape(params.path)} ${DEVNULL}`,
@@ -1070,7 +1083,7 @@ const capstoneTool: AgentTool<{ path: string; offset?: number; count?: number; a
 		const count = params.count ?? 50;
 		const arch = params.arch ?? "x86";
 		const mode = params.mode ?? "64";
-		const script = `from capstone import *; import struct; data=open("${params.path}","rb").read()[${offset}:${offset}+${count * 15}]; md=Cs(CS_ARCH_${arch.toUpperCase()},CS_MODE_${mode == "64" ? "64" : mode == "32" ? "32" : "ARM"}); [print(f"0x{i.address:x}: {i.mnemonic} {i.op_str}") for i in md.disasm(data,${offset})][:${count}]`;
+		const script = `from capstone import *; import struct; data=open("${params.path}","rb").read()[${offset}:${offset}+${count * 15}]; md=Cs(CS_ARCH_${arch.toUpperCase()},CS_MODE_${mode === "64" ? "64" : mode === "32" ? "32" : "ARM"}); [print(f"0x{i.address:x}: {i.mnemonic} {i.op_str}") for i in md.disasm(data,${offset})][:${count}]`;
 		return textResult(run(`${PYTHON} -c '${script.replace(/'/g, "'\\''")}' ${DEVNULL}`, { timeout: 15000 }));
 	},
 };
@@ -1087,7 +1100,7 @@ const keystoneTool: AgentTool<{ assembly: string; arch?: string; mode?: string }
 		if (!pythonModule("keystone")) return textResult("keystone not installed. Install: pip install keystone-engine");
 		const arch = params.arch ?? "x86";
 		const mode = params.mode ?? "64";
-		const script = `from keystone import *; ks=Ks(KS_ARCH_${arch.toUpperCase()},KS_MODE_${mode == "64" ? "64" : mode == "32" ? "32" : "ARM"}); encoding,count=ks.asm("${params.assembly.replace(/"/g, '\\"')}"); print(" ".join(f"{b:02x}" for b in encoding))`;
+		const script = `from keystone import *; ks=Ks(KS_ARCH_${arch.toUpperCase()},KS_MODE_${mode === "64" ? "64" : mode === "32" ? "32" : "ARM"}); encoding,count=ks.asm("${params.assembly.replace(/"/g, '\\"')}"); print(" ".join(f"{b:02x}" for b in encoding))`;
 		return textResult(run(`${PYTHON} -c '${script.replace(/'/g, "'\\''")}' ${DEVNULL}`, { timeout: 10000 }));
 	},
 };
@@ -1110,7 +1123,7 @@ const unicornTool: AgentTool<{ path: string; entry?: string; arch?: string; mode
 		const entry = params.entry ?? "0";
 		const script = `from unicorn import *; from unicorn.x86_const import *; import struct
 data=open("${params.path}","rb").read()
-uc=Uc(UC_ARCH_${arch.toUpperCase()},UC_MODE_${mode == "64" ? "64" : mode == "32" ? "32" : "ARM"})
+uc=Uc(UC_ARCH_${arch.toUpperCase()},UC_MODE_${mode === "64" ? "64" : mode === "32" ? "32" : "ARM"})
 uc.mem_map(0x10000, 2*1024*1024)
 uc.mem_write(0x10000, data)
 entry_off=int("${entry}",16) if "${entry}" else 0
@@ -1390,7 +1403,7 @@ function isProtectedPath(pathStr: string): boolean {
 	const resolved = resolve(pathStr);
 	const blockedRoots = ["/etc", "/usr", "/bin", "/sbin", "/boot", "/proc", "/sys", "/dev", "/lib", "/lib64"];
 	for (const blocked of blockedRoots) {
-		if (resolved.startsWith(blocked + "/") || resolved === blocked) return true;
+		if (resolved.startsWith(`${blocked}/`) || resolved === blocked) return true;
 	}
 	if (resolved.includes("/.ssh/")) return true;
 	return false;
@@ -1809,7 +1822,7 @@ const patchTool: AgentTool<{ path: string; offset: string; bytes: string; backup
 			return textResult(`Patch blocked: ${resolve(params.path)} is a protected system path`);
 		}
 		const backup = params.backup !== false;
-		const backupPath = params.path + ".bak";
+		const backupPath = `${params.path}.bak`;
 
 		if (backup && !existsSync(backupPath)) {
 			try {
@@ -2174,7 +2187,9 @@ Rules: Work on copies (patch tool creates backups). Quote exact addresses. If un
 
 When listing functions with r2, use 'aflj' (JSON) for parseable output. When decompiling with r2, pass hex addresses (e.g. 0x3ca60) from the 'addr' column — never pass function indices.
 
-When writing analysis files, use the write_file tool directly with the full content. Do not use shell heredocs or echo commands. For large source files, build them incrementally: use write_file for the first chunk, then append_file for subsequent chunks. For surgical edits to existing files, use patch_file (find-and-replace).`;
+When writing analysis files, use the write_file tool directly with the full content. Do not use shell heredocs or echo commands. For large source files, build them incrementally: use write_file for the first chunk, then append_file for subsequent chunks. For surgical edits to existing files, use patch_file (find-and-replace).
+
+DELIVERABLES: Always write your findings to a file (e.g. analysis.md) before finishing — a written report is a mandatory deliverable, not optional. When fewer than ~5 turns remain, STOP exploring and write up what you have learned; a complete written report beats a few more tool calls.`;
 
 // ─── Exports ───────────────────────────────────────────────────
 
